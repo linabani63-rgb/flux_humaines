@@ -1,0 +1,38 @@
+
+# Environnement Python
+.venv/
+venv/
+env/
+
+# Cache Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Environnements et secrets
+.env
+.env.*
+!.env.example
+
+# IDE
+.idea/
+.vscode/
+
+# Logs et fichiers temporaires
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+
+# Vidéos et médias privés
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.webm
+
+# Fichiers temporaires
+*.bak
+*.swp

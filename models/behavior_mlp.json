@@ -1,0 +1,43 @@
+{
+  "classes": [
+    "IMMOBILE",
+    "MARCHE",
+    "COURSE",
+    "CHUTE"
+  ],
+  "window_s": 1.0,
+  "n_steps": 30,
+  "hop_s": 0.25,
+  "input_dim": 840,
+  "best_epoch": 48,
+  "val_macro_f1": 1.0,
+  "hyperparameters": {
+    "hidden": [
+      128,
+      64
+    ],
+    "lr": 0.001,
+    "l2": 0.0001,
+    "dropout": 0.2,
+    "batch": 128,
+    "seed": 42,
+    "mirror_augmentation": true
+  },
+  "n_videos": 76,
+  "windows": {
+    "train": 686,
+    "val": 93,
+    "test": 72
+  },
+  "mlp_config": {
+    "input_dim": 840,
+    "hidden": [
+      128,
+      64
+    ],
+    "n_classes": 4,
+    "dropout": 0.2,
+    "l2": 0.0001,
+    "seed": 42
+  }
+}
