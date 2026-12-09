@@ -46,6 +46,7 @@ from surveillance import (  # noqa: E402
 from visualization.heatmap import build_heatmap, save_flow_figure  # noqa: E402
 from visualization.video_annotator import LABEL_COLORS, PersonOverlay, annotate_frame  # noqa: E402
 from zones.multi_zone import ZoneSet, load_zone_set  # noqa: E402
+from zones.visibility import VisibilityMask  # noqa: E402
 
 PROJECT_ROOT = SRC_DIR.parent
 
@@ -93,7 +94,8 @@ def write_outputs(result: AnalysisResult, zone_set: ZoneSet, out_dir: Path,
 
 
 def render_video(video: Path, result: AnalysisResult, zone_set: ZoneSet,
-                 out_path: Path, privacy: str) -> None:
+                 out_path: Path, privacy: str,
+                 visibility: Optional[VisibilityMask] = None) -> None:
     cap = cv2.VideoCapture(str(video))
     if not cap.isOpened():
         raise RuntimeError(f"Impossible de rouvrir la vidéo : {video}")
@@ -106,6 +108,8 @@ def render_video(video: Path, result: AnalysisResult, zone_set: ZoneSet,
             ok, frame = cap.read()
             if not ok or frame is None:
                 break
+            if visibility is not None:
+                frame = visibility.apply(frame)   # les zones aveugles restent noires
             st = result.zone_status[i]
             counts = result.monitor.line_counts
             panel = [
@@ -122,7 +126,8 @@ def render_video(video: Path, result: AnalysisResult, zone_set: ZoneSet,
         writer.release()
 
 
-def run_webcam(args, zone_set: ZoneSet, cfg: SurveillanceConfig, classifier) -> int:
+def run_webcam(args, zone_set: ZoneSet, cfg: SurveillanceConfig, classifier,
+               visibility: Optional[VisibilityMask] = None) -> int:
     from dataset.landmark_extractor import LandmarkExtractor
     from pose.pose_detector import create_pose_detector, detect_pose
 
@@ -135,6 +140,7 @@ def run_webcam(args, zone_set: ZoneSet, cfg: SurveillanceConfig, classifier) -> 
         print("Aucune image reçue de la webcam.")
         return 1
     h, w = frame.shape[:2]
+    visibility = visibility or VisibilityMask(zone_set)
     fps_nominal = cap.get(cv2.CAP_PROP_FPS) or 30.0
     analyzer = StreamAnalyzer(w, h, fps_nominal, zone_set, cfg, classifier)
     pose, extractor = create_pose_detector(), LandmarkExtractor()
@@ -150,7 +156,11 @@ def run_webcam(args, zone_set: ZoneSet, cfg: SurveillanceConfig, classifier) -> 
                 break
             now = time.perf_counter()
             t = now - t_start
+            # Zones aveugles : l'image est noircie dès la capture, AVANT MediaPipe,
+            # et sert aussi à l'affichage (rien de caché n'est jamais montré).
+            frame = visibility.apply(frame)
             row = extractor.extract(detect_pose(frame, pose)).landmarks
+            row = visibility.filter_landmarks(row, w, h)
             state = analyzer.push(row, t)
             journal.extend(state.new_events)
             fps_smooth = 0.9 * fps_smooth + 0.1 / max(now - last, 1e-6)
@@ -201,6 +211,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         p.error("fournir une vidéo, --npz ou --webcam")
 
     zone_set = load_zone_set(args.zones)
+    visibility = VisibilityMask(zone_set)
+    if visibility.active:
+        print(f"Masque de visibilité : {visibility.describe()}")
     cfg = SurveillanceConfig(engine=args.engine, loiter_seconds=args.loiter_seconds)
     classifier = None
     if args.engine == "mlp":
@@ -211,7 +224,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         classifier = BehaviorClassifier.load(args.model)
 
     if args.webcam is not None:
-        return run_webcam(args, zone_set, cfg, classifier)
+        return run_webcam(args, zone_set, cfg, classifier, visibility)
 
     background = None
     if args.npz is not None:
@@ -219,14 +232,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     else:
         from model.build_landmark_cache import extract_video
         print("Extraction de la pose (MediaPipe)...")
-        seq = extract_video(args.video, args.max_frames)
+        seq = extract_video(args.video, args.max_frames, zone_set)
     if args.video is not None and args.video.exists():
         cap = cv2.VideoCapture(str(args.video))
         ok, first = cap.read()
         cap.release()
-        background = first if ok else None
+        background = visibility.apply(first) if ok else None   # fond de la carte de chaleur
         if ok:
             seq.width, seq.height = first.shape[1], first.shape[0]
+    # Idempotent pour une vidéo (déjà filtrée à l'extraction) ; indispensable
+    # pour --npz : des landmarks extraits sans masque ne doivent pas révéler ce
+    # qui se passe dans une zone aveugle.
+    seq.landmarks = visibility.filter_landmarks(seq.landmarks, seq.width, seq.height)
 
     t0 = time.perf_counter()
     result = analyze_sequence(seq, zone_set, cfg, classifier)
@@ -236,7 +253,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     summary = write_outputs(result, zone_set, out_dir, background)
     if args.video is not None and not args.no_video and args.video.exists():
         render_video(args.video, result, zone_set, out_dir / f"{args.video.stem}_annotee.mp4",
-                     args.privacy)
+                     args.privacy, visibility)
     print(json.dumps(summary, indent=2, ensure_ascii=False))
     print(f"\nRésultats : {out_dir}")
     return 0

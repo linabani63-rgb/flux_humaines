@@ -24,7 +24,7 @@ import cv2
 import numpy as np
 
 from common.skeleton import SKELETON_CONNECTIONS, skeleton_bbox
-from zones.multi_zone import AUTHORIZED, FORBIDDEN, ZoneSet
+from zones.multi_zone import AUTHORIZED, BLIND, DETECTABLE, FORBIDDEN, RULE_KINDS, ZoneSet
 
 # Couleurs BGR
 LABEL_COLORS: Dict[str, Tuple[int, int, int]] = {
@@ -35,7 +35,18 @@ LABEL_COLORS: Dict[str, Tuple[int, int, int]] = {
     "AUTRE": (200, 120, 200),
     "INCONNU": (160, 160, 160),
 }
-ZONE_COLORS = {FORBIDDEN: (60, 60, 230), AUTHORIZED: (70, 200, 70)}
+ZONE_COLORS = {
+    FORBIDDEN: (60, 60, 230),
+    AUTHORIZED: (70, 200, 70),
+    BLIND: (150, 150, 150),
+    DETECTABLE: (220, 190, 60),
+}
+ZONE_TAGS = {
+    FORBIDDEN: "INTERDITE",
+    AUTHORIZED: "AUTORISEE",
+    BLIND: "AVEUGLE",
+    DETECTABLE: "DETECTABLE",
+}
 LEVEL_COLORS = {
     "AVERTISSEMENT": (0, 165, 255),
     "ALERTE": (40, 40, 220),
@@ -64,17 +75,17 @@ def draw_zones(frame: np.ndarray, zone_set: ZoneSet, highlighted: Sequence[str] 
     h, w = frame.shape[:2]
     overlay = frame.copy()
     for zone in zone_set.zones:
+        if zone.kind not in RULE_KINDS:
+            continue                       # aveugle / détectable : contour seul
         poly = zone.polygon_px(w, h)
-        color = ZONE_COLORS[zone.kind]
-        fill = overlay if zone.zone_id not in highlighted else overlay
-        cv2.fillPoly(fill, [poly], color)
+        cv2.fillPoly(overlay, [poly], ZONE_COLORS[zone.kind])
     alpha = 0.18
     cv2.addWeighted(overlay, alpha, frame, 1 - alpha, 0, frame)
     for zone in zone_set.zones:
         poly = zone.polygon_px(w, h)
         thick = 4 if zone.zone_id in highlighted else 2
         cv2.polylines(frame, [poly], True, ZONE_COLORS[zone.kind], thick)
-        tag = f"{zone.name} ({'INTERDITE' if zone.kind == FORBIDDEN else 'AUTORISEE'})"
+        tag = f"{zone.name} ({ZONE_TAGS[zone.kind]})"
         x, y = int(poly[:, 0].min()), int(poly[:, 1].min())
         cv2.putText(frame, ascii_text(tag), (x + 4, max(14, y - 6)), FONT, 0.5,
                     ZONE_COLORS[zone.kind], 1, cv2.LINE_AA)

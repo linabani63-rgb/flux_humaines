@@ -120,3 +120,114 @@ def make_sequence(
         frames[i] = _row(abs_pts, width, height)
 
     return LandmarkSequence(frames, t, fps, width, height, source=f"synthetic_{kind}")
+
+
+def make_front_fall(
+    fps: float = 30.0,
+    duration: float = 4.0,
+    width: int = 1280,
+    height: int = 720,
+    seed: int = 0,
+    fall_time: float = 1.2,
+    fall_duration: float = 0.6,
+    stand_up_time: float | None = None,
+    pitch: float = 0.08,
+    sway_px: float = 4.0,
+    noise_px: float = 0.3,
+) -> LandmarkSequence:
+    """Chute **vers la caméra** : le corps s'écrase verticalement dans l'image.
+
+    Les points gardent leur abscisse (l'angle 2D du tronc reste ~0°) mais
+    leur hauteur au-dessus des chevilles est multipliée par cos(theta).
+    ``pitch`` simule une caméra légèrement plongeante ; ``sway_px`` un
+    balancement latéral de la tête et des épaules. Si ``stand_up_time`` est
+    donné, la personne se relève à partir de cet instant (en 0,8 s).
+    """
+
+    rng = np.random.default_rng(seed)
+    n = int(round(fps * duration))
+    t = np.arange(n) / fps
+    frames = np.empty((n, 33, 4), dtype=np.float64)
+    x_hip = width * 0.5
+    hip_y0 = height * 0.88 - FOOT_OFFSET
+
+    for i, ti in enumerate(t):
+        tau = float(np.clip((ti - fall_time) / fall_duration, 0.0, 1.0))
+        if stand_up_time is not None and ti >= stand_up_time:
+            tau = max(0.0, 1.0 - (ti - stand_up_time) / 0.8) ** 0.5
+        theta = (np.pi / 2) * tau * tau
+        pts = {}
+        for idx, (dx, dy) in _BASE.items():
+            h = FOOT_OFFSET - dy                     # hauteur au-dessus des chevilles
+            y = FOOT_OFFSET - h * np.cos(theta) + pitch * h * np.sin(theta)
+            x = dx + (sway_px * np.sin(3 * ti) if idx in (0, 11, 12) else 0.0)
+            pts[idx] = (
+                x_hip + x + rng.normal(0, noise_px),
+                hip_y0 + y + rng.normal(0, noise_px),
+            )
+        frames[i] = _row(pts, width, height)
+
+    return LandmarkSequence(frames, t, fps, width, height, source="synthetic_fall_front")
+
+
+def make_pickup(
+    fps: float = 30.0,
+    duration: float = 6.0,
+    width: int = 1280,
+    height: int = 720,
+    seed: int = 1,
+    start: float = 1.5,
+    down_s: float = 0.8,
+    hold_s: float = 1.0,
+    lean_deg: float = 70.0,
+    hip_drop_px: float = 84.0,
+    noise_px: float = 0.3,
+) -> LandmarkSequence:
+    """Personne qui se penche (genoux fléchis) pour ramasser un objet au sol.
+
+    Le tronc s'incline de ``lean_deg`` et les hanches descendent de
+    ``hip_drop_px`` : un détecteur qui ne regarde que l'angle et la descente
+    des hanches y voit une chute. Les chevilles restent au sol et les hanches
+    nettement au-dessus d'elles.
+    """
+
+    rng = np.random.default_rng(seed)
+    n = int(round(fps * duration))
+    t = np.arange(n) / fps
+    frames = np.empty((n, 33, 4), dtype=np.float64)
+    x0 = width * 0.4
+    hip_y0 = height * 0.88 - FOOT_OFFSET
+    upper = (0, 11, 12, 13, 14, 15, 16)
+
+    for i, ti in enumerate(t):
+        if ti < start:
+            s = 0.0
+        elif ti < start + down_s:
+            s = (ti - start) / down_s
+        elif ti < start + down_s + hold_s:
+            s = 1.0
+        elif ti < start + 2 * down_s + hold_s:
+            s = 1.0 - (ti - start - down_s - hold_s) / down_s
+        else:
+            s = 0.0
+        s = s * s * (3 - 2 * s)
+        th = np.radians(lean_deg) * s
+        rot = np.array([[np.cos(th), -np.sin(th)], [np.sin(th), np.cos(th)]])
+        hip_abs = np.array([x0 - 30.0 * s, hip_y0 + hip_drop_px * s])
+        pts = {}
+        for idx, (dx, dy) in _BASE.items():
+            if idx in upper:
+                pts[idx] = hip_abs + rot @ np.array([float(dx), float(dy)])
+            elif idx in (23, 24):
+                pts[idx] = hip_abs + np.array([float(dx), 0.0])
+            elif idx in (25, 26):          # genoux : à mi-chemin, poussés vers l'avant
+                ankle = np.array([x0 + dx, hip_y0 + FOOT_OFFSET])
+                pts[idx] = (hip_abs + ankle) / 2 + np.array([40.0 * s, 0.0])
+            else:                          # chevilles et pieds : restent au sol
+                extra = 10.0 if idx >= 29 else 0.0
+                pts[idx] = np.array([x0 + dx, hip_y0 + FOOT_OFFSET + extra])
+        pts = {k: (v[0] + rng.normal(0, noise_px), v[1] + rng.normal(0, noise_px))
+               for k, v in pts.items()}
+        frames[i] = _row(pts, width, height)
+
+    return LandmarkSequence(frames, t, fps, width, height, source="synthetic_pickup")

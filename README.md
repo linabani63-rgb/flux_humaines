@@ -417,7 +417,8 @@ pas à pas pour comprendre et exécuter chaque étape est dans [`docs/GUIDE_DEBU
 | Domaine | Module | Rôle |
 |---|---|---|
 | Zones multiples | `src/zones/multi_zone.py`, `draw_zones.py`, `data/zones/zones.json` | zones interdites/autorisées, intrusion, stationnement, lignes virtuelles |
-| Chute | `src/events/fall_detector.py` | bascule rapide + descente des hanches + maintien au sol |
+| Zones aveugles / détectables | `src/zones/visibility.py` | masque noir appliqué **avant** MediaPipe ; articulations devinées en zone aveugle supprimées |
+| Chute | `src/events/fall_detector.py` | bascule rapide + descente des hanches + maintien au sol ; chute vers la caméra ; filtre « ramasser un objet » |
 | MLP from scratch | `src/model/mlp.py`, `sequences.py`, `train.py`, `evaluate.py` | séquences de 30 images → IMMOBILE / MARCHE / COURSE / CHUTE |
 | Cache de landmarks | `src/model/build_landmark_cache.py` | extraction MediaPipe une seule fois |
 | Cœur | `src/surveillance.py` | analyse hors ligne + analyse image par image (webcam) |
@@ -438,11 +439,45 @@ python src/run_surveillance.py ma_video.mp4 --engine mlp
 python src/run_surveillance.py --webcam 0
 ```
 
+## Chute et zones aveugles (mise à jour)
+
+### Détection de chute
+
+- **Chute vers / à l'opposé de la caméra** : l'angle 2D du tronc reste proche de 0° dans ce cas. Le détecteur mesure
+  aussi l'*écrasement vertical* du tronc (distance verticale hanches-épaules / longueur debout récente) : sous 0,35 la
+  personne est considérée couchée (`FallConfig.use_collapse_cue`, `collapse_ratio_max`).
+- **Moins de fausses alertes** : les hanches doivent finir près de la hauteur des chevilles
+  (`max_lying_leg_ratio`). Se pencher très bas pour ramasser un objet n'est plus une chute. Test ignoré si les chevilles
+  ne sont pas visibles ; `None` le désactive.
+- **Mode webcam** : l'alerte reste active tant que la personne n'a pas retrouvé sa hauteur debout (avant, une chute vers
+  la caméra s'éteignait aussitôt car l'angle 2D restait faible).
+- Tests : `python run_all_tests.py`. Ils utilisent des squelettes **synthétiques** ; les seuils doivent être validés sur
+  vos vidéos annotées (`data/annotations/fall_intervals.csv`).
+
+### Zones aveugles et détectables
+
+Quatre types de zones dans `zones.json` : `forbidden`, `authorized` (alertes), `blind`, `detectable` (visibilité).
+
+- `blind` : le logiciel n'y voit rien. Les pixels sont mis à zéro avant MediaPipe, l'écran et la vidéo annotée ;
+  les articulations que MediaPipe devine malgré tout dans la zone sont supprimées.
+- `detectable` : dès qu'il en existe au moins une, tout ce qui est en dehors est aveugle.
+- Une zone aveugle prime sur une zone détectable qui la recouvre.
+- Une chute ou une intrusion dans une zone aveugle n'est **pas** détectée (c'est le but).
+
+```
+python src/zones/draw_zones.py ma_video.mp4            # F interdite, A autorisée, B aveugle, D détectable
+python src/zones/draw_zones.py ma_video.mp4 --load     # reprendre zones.json ; M = aperçu de ce que le logiciel voit
+python src/run_surveillance.py ma_video.mp4 --zones data/zones/zones_exemple_aveugle.json
+```
+
+Le masque s'applique à `run_surveillance.py` (vidéo, `--npz`, webcam) et à `build_landmark_cache.extract_video`.
+Les anciens outils `main.py`, `analyze_video.py` et `dataset/` ne lisent pas `zones.json` et ne sont pas concernés.
+
 ## Limites connues (Phase 2)
 
 * Les tests automatiques utilisent des **squelettes synthétiques** : ils valident la logique, pas la performance
   sur vos vidéos. Les scores réels viennent de `evaluate.py` après entraînement sur le vrai jeu de données.
-* Une seule personne suivie ; chute mesurée en 2D (peu fiable face à la caméra).
+* Une seule personne suivie ; chute mesurée en 2D (la chute vers la caméra est détectée par l'écrasement du tronc, à valider sur vidéos réelles).
 * `draw_zones.py` et la webcam sont des interfaces graphiques : à tester à la main.
 * Étiquettes issues des dossiers ; clips voisins d'un même enregistrement → scores de test optimistes.
 "# flux_humaines" 

@@ -1,4 +1,4 @@
-"""Zones multiples (interdites / autorisées) et lignes virtuelles.
+"""Zones multiples (interdites / autorisées / aveugles / détectables) et lignes virtuelles.
 
 Format du fichier ``data/zones/zones.json`` (coordonnées normalisées 0..1) :
 
@@ -15,10 +15,23 @@ Format du fichier ``data/zones/zones.json`` (coordonnées normalisées 0..1) :
       ]
     }
 
+Quatre types de zones (``type``) :
+
+* ``forbidden`` / ``authorized`` : zones **de règles** (alertes d'intrusion,
+  stationnement). La personne y est évaluée par la position de ses hanches ;
+* ``blind`` : zone **aveugle**. Le logiciel ne doit rien y voir : l'image y est
+  noircie *avant* toute analyse (voir ``zones/visibility.py``) ;
+* ``detectable`` : zone **surveillée**. Dès qu'au moins une zone détectable
+  existe, tout ce qui est en dehors est aveugle. Une zone aveugle prime sur
+  une zone détectable qui la recouvre.
+
 Règles :
 
 * une zone ``forbidden`` prime sur une zone ``authorized`` qui la recouvre ;
-* hors de toute zone, l'état est ``HORS_ZONES`` (neutre, aucune alerte) ;
+* les zones ``blind`` / ``detectable`` ne déclenchent aucune alerte : elles
+  ne décident que de ce que le logiciel a le droit de voir ;
+* hors de toute zone de règles, l'état est ``HORS_ZONES`` (neutre, aucune
+  alerte) ;
 * l'ancien fichier ``restricted_zone.json`` (un seul polygone) reste lisible
   via ``load_zone_set`` : il devient une zone interdite ``Z1``.
 """
@@ -34,6 +47,12 @@ import numpy as np
 
 FORBIDDEN = "forbidden"
 AUTHORIZED = "authorized"
+BLIND = "blind"
+DETECTABLE = "detectable"
+
+RULE_KINDS = (FORBIDDEN, AUTHORIZED)         # zones qui déclenchent des alertes
+VISIBILITY_KINDS = (BLIND, DETECTABLE)       # zones qui décident de ce qui est vu
+ALL_KINDS = RULE_KINDS + VISIBILITY_KINDS
 
 ETAT_INTERDIT = "INTERDITE"
 ETAT_AUTORISE = "AUTORISEE"
@@ -70,6 +89,24 @@ class VirtualLine:
 class ZoneSet:
     zones: List[Zone] = field(default_factory=list)
     lines: List[VirtualLine] = field(default_factory=list)
+
+    @property
+    def rule_zones(self) -> List[Zone]:
+        """Zones interdites / autorisées (celles qui déclenchent des alertes)."""
+        return [z for z in self.zones if z.kind in RULE_KINDS]
+
+    @property
+    def blind_zones(self) -> List[Zone]:
+        return [z for z in self.zones if z.kind == BLIND]
+
+    @property
+    def detectable_zones(self) -> List[Zone]:
+        return [z for z in self.zones if z.kind == DETECTABLE]
+
+    @property
+    def has_visibility_rules(self) -> bool:
+        """Vrai si une partie de l'image doit être cachée au logiciel."""
+        return bool(self.zones) and any(z.kind in VISIBILITY_KINDS for z in self.zones)
 
     def to_dict(self) -> dict:
         return {
@@ -133,8 +170,10 @@ def load_zone_set(path: Optional[Path] = None) -> ZoneSet:
             raise ValueError(f"identifiant de zone dupliqué : {zid}")
         seen.add(zid)
         kind = str(raw.get("type", FORBIDDEN))
-        if kind not in (FORBIDDEN, AUTHORIZED):
-            raise ValueError(f"type de zone inconnu : {kind}")
+        if kind not in ALL_KINDS:
+            raise ValueError(
+                f"type de zone inconnu : {kind} (attendu : {', '.join(ALL_KINDS)})"
+            )
         zones.append(
             Zone(zid, str(raw.get("name", zid)), kind, _read_points(raw["points"]))
         )
@@ -273,11 +312,14 @@ class ZoneMonitor:
         self.loiter_seconds = loiter_seconds
         self.gap_timeout_s = gap_timeout_s
 
+        # Seules les zones de règles comptent ici : les zones aveugles et
+        # détectables décident de ce qui est *vu*, pas de ce qui est *interdit*.
+        rules = zone_set.rule_zones
         self._polygons = {
             z.zone_id: z.polygon_px(width, height).astype(np.float64)
-            for z in zone_set.zones
+            for z in rules
         }
-        self._by_id = {z.zone_id: z for z in zone_set.zones}
+        self._by_id = {z.zone_id: z for z in rules}
         self._lines_px = {
             ln.line_id: (
                 (ln.p1_norm[0] * width, ln.p1_norm[1] * height),
@@ -291,7 +333,7 @@ class ZoneMonitor:
         self.line_counts: Dict[str, Dict[str, int]] = {
             ln.line_id: {"positif": 0, "negatif": 0} for ln in zone_set.lines
         }
-        self.total_dwell_s: Dict[str, float] = {z.zone_id: 0.0 for z in zone_set.zones}
+        self.total_dwell_s: Dict[str, float] = {z.zone_id: 0.0 for z in rules}
         self.intrusion_count = 0
 
     # ------------------------------------------------------------------
