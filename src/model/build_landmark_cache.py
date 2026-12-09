@@ -40,8 +40,21 @@ TARGET_CLASSES = ("MARCHE", "COURSE", "IMMOBILE", "CHUTE")
 DEFAULT_EXCLUDE = ("immobile/moi_IMG_9785",)
 
 
-def extract_video(video_path: Path, max_frames: Optional[int] = None) -> LandmarkSequence:
-    """Passe une vidéo dans MediaPipe Pose et retourne ses landmarks."""
+def extract_video(
+    video_path: Path,
+    max_frames: Optional[int] = None,
+    zone_set=None,
+) -> LandmarkSequence:
+    """Passe une vidéo dans MediaPipe Pose et retourne ses landmarks.
+
+    Si ``zone_set`` contient des zones aveugles / détectables, les zones cachées
+    sont noircies **avant** MediaPipe et les articulations que MediaPipe devine
+    dans ces zones sont supprimées (voir ``zones/visibility.py``).
+    """
+
+    from zones.visibility import VisibilityMask
+
+    visibility = VisibilityMask(zone_set) if zone_set is not None else None
 
     from dataset.landmark_extractor import LandmarkExtractor
     from pose.pose_detector import create_pose_detector, detect_pose
@@ -64,7 +77,12 @@ def extract_video(video_path: Path, max_frames: Optional[int] = None) -> Landmar
                 break
             if width <= 0 or height <= 0:
                 height, width = frame.shape[:2]
-            rows.append(extractor.extract(detect_pose(frame, pose)).landmarks)
+            if visibility is not None and visibility.active:
+                frame = visibility.apply(frame)            # AVANT la détection
+            row = extractor.extract(detect_pose(frame, pose)).landmarks
+            if visibility is not None and visibility.active:
+                row = visibility.filter_landmarks(row, width, height)
+            rows.append(row)
     finally:
         pose.close()
         capture.release()

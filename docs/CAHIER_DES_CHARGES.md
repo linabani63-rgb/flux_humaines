@@ -41,7 +41,7 @@ Le sujet cite « course, stationnement, chute » ; l'énoncé du binôme demande
 | `IMMOBILE` | La personne reste en place (debout ou assise), corps quasi statique. | vitesse des hanches ≤ 0,25 tronc/s **et** énergie corporelle ≤ 0,45 |
 | `MARCHE` | Déplacement régulier à vitesse modérée. | vitesse ≥ 0,35 tronc/s et énergie ≥ 0,35 |
 | `COURSE` | Déplacement rapide, grande amplitude des jambes. | vitesse ≥ 2,5 tronc/s et énergie ≥ 1,5 |
-| `CHUTE` | **Bascule rapide** debout → au sol (≤ 1,2 s), hanches qui descendent d'au moins 0,5 longueur de tronc, position maintenue ≥ 0,4 s. | inclinaison du tronc de ≤ 25° à ≥ 55° |
+| `CHUTE` | **Bascule rapide** debout → au sol (≤ 1,2 s), hanches qui descendent d'au moins 0,5 longueur de tronc, position maintenue ≥ 0,4 s. | inclinaison du tronc de ≤ 25° à ≥ 55° **ou**, pour une chute vers la caméra, écrasement vertical du tronc à ≤ 0,35 de sa hauteur debout ; hanches finissant à ≤ 0,35 de leur hauteur debout au-dessus des chevilles (distingue une chute d'un geste pour ramasser un objet, test ignoré si les chevilles sont invisibles) |
 | `INCONNU` | Pose absente ou mesures contradictoires. Choix conservateur : mieux vaut « inconnu » qu'une fausse certitude. | — |
 
 La vitesse est exprimée en **longueurs de tronc par seconde** (indépendante de la caméra et de la distance) ;
@@ -57,9 +57,12 @@ Le sujet parle d'une « zone restreinte » unique. Nous gérons **plusieurs zone
 |---|---|
 | `forbidden` (interdite) | toute présence **confirmée** (≥ 0,2 s) déclenche `INTRUSION` |
 | `authorized` (autorisée) | état `AUTORISEE`, aucune alerte |
-| hors de toute zone | état `HORS_ZONES`, neutre |
+| `blind` (aveugle) | **le logiciel n'y voit rien** : image noircie avant MediaPipe, aucun squelette, aucun événement |
+| `detectable` (détectable) | zone surveillée ; dès qu'il en existe une, **tout le reste est aveugle** |
+| hors de toute zone de règles | état `HORS_ZONES`, neutre |
 
-Une zone interdite **prime** sur une zone autorisée qui la recouvre. La position testée est le **centre des hanches**.
+Une zone interdite **prime** sur une zone autorisée qui la recouvre ; une zone aveugle **prime** sur une zone détectable.
+La position testée est le **centre des hanches**. Les zones aveugles / détectables ne déclenchent aucune alerte : elles décident seulement de ce que le logiciel a le droit de voir (`src/zones/visibility.py`). Conséquence assumée : une chute ou une intrusion dans une zone aveugle n'est pas détectée.
 
 | Événement | Condition | Niveau |
 |---|---|---|
@@ -116,7 +119,7 @@ Audit : `outputs/reports/dataset_audit/dataset_summary.txt` (423 vidéos).
 2. Les clips `moi_*` proviennent de **quelques enregistrements découpés** : même découpés en train/val/test,
    des clips voisins se ressemblent → les scores de test sont **optimistes**.
 3. Étiquettes issues des dossiers, pas d'annotation image par image (pour CHUTE : `data/annotations/fall_intervals.csv`).
-4. Chute vers la caméra : l'angle 2D du tronc est peu fiable (limite de la vue 2D).
+4. Chute vers la caméra : l'angle 2D du tronc est peu fiable (limite de la vue 2D) ; elle est détectée par l'écrasement vertical du tronc (`FallConfig.use_collapse_cue`). Validé sur squelettes synthétiques seulement : à confirmer sur vos vidéos.
 
 **Amélioration recommandée [Ajout] :** filmer 3 à 5 personnes supplémentaires (≈ 20 min, scénarios scriptés du sujet,
 2 angles), réserver **1 à 2 personnes entières pour le test** (jamais vues à l'entraînement).

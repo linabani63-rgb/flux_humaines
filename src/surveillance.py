@@ -217,7 +217,8 @@ def analyze_sequence(
         journal.append(JournalEntry(
             rel, frame_of(rel), "CHUTE", "CRITIQUE", "",
             f"bascule en {ev.t_lying - ev.t_start:.2f} s, descente des hanches "
-            f"{ev.hip_drop_ratio:.1f} tronc, {'relevé' if ev.recovered else 'toujours au sol'}",
+            f"{ev.hip_drop_ratio:.1f} tronc, {'relevé' if ev.recovered else 'toujours au sol'}"
+            + (", vers la caméra" if ev.foreshortened else ""),
         ))
     journal.sort(key=lambda e: (e.t, e.event))
     prev = None
@@ -326,6 +327,7 @@ class StreamAnalyzer:
         self._label, self._conf = INCONNU, None
         self._fall_active = False
         self._fall_key: Optional[float] = None
+        self._fall_ref = float("nan")   # longueur de tronc debout de la chute active
         self._loiter_open: Dict[str, bool] = {}
         self._prev_hip: Optional[Tuple[float, np.ndarray]] = None
         self._speed: Optional[float] = None
@@ -432,12 +434,24 @@ class StreamAnalyzer:
                 if ev.t_confirmed <= t and (self._fall_key is None or ev.t_start > self._fall_key):
                     self._fall_active = True
                     self._fall_key = ev.t_start
+                    self._fall_ref = ev.ref_torso_px
                     events.append(JournalEntry(
                         t, 0, "CHUTE", "CRITIQUE", "",
-                        f"hanches descendues de {ev.hip_drop_ratio:.1f} tronc",
+                        f"hanches descendues de {ev.hip_drop_ratio:.1f} tronc"
+                        + (" (chute vers la caméra)" if ev.foreshortened else ""),
                     ))
         else:
-            tail = angle[seq.timestamps >= t - self.cfg.fall.recover_s]
-            tail = tail[np.isfinite(tail)]
-            if tail.size >= 3 and (tail < self.cfg.fall.recover_angle_deg).all():
+            # Relevé = tronc redressé (angle faible) ET retrouvant sa hauteur
+            # debout : l'angle 2D seul resterait faible après une chute vers
+            # la caméra et éteindrait l'alerte aussitôt.
+            fcfg = self.cfg.fall
+            in_tail = seq.timestamps >= t - fcfg.recover_s
+            tail = angle[in_tail]
+            valid = np.isfinite(tail)
+            standing = tail < fcfg.recover_angle_deg
+            if fcfg.use_collapse_cue and np.isfinite(self._fall_ref) and self._fall_ref > 0:
+                height = (hip[:, 1] - sh[:, 1])[in_tail] / self._fall_ref
+                valid &= np.isfinite(height)
+                standing &= height >= fcfg.recover_ratio_min
+            if int(valid.sum()) >= 3 and bool(standing[valid].all()):
                 self._fall_active = False

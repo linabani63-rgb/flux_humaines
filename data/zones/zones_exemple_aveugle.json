@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "zones": [
+    {
+      "id": "D1",
+      "name": "Zone surveillée",
+      "type": "detectable",
+      "points": [
+        {"x": 0.05, "y": 0.10},
+        {"x": 0.95, "y": 0.10},
+        {"x": 0.95, "y": 0.98},
+        {"x": 0.05, "y": 0.98}
+      ]
+    },
+    {
+      "id": "B1",
+      "name": "Zone aveugle (vie privée)",
+      "type": "blind",
+      "points": [
+        {"x": 0.60, "y": 0.10},
+        {"x": 0.95, "y": 0.10},
+        {"x": 0.95, "y": 0.45},
+        {"x": 0.60, "y": 0.45}
+      ]
+    },
+    {
+      "id": "Z1",
+      "name": "Zone interdite",
+      "type": "forbidden",
+      "points": [
+        {"x": 0.60, "y": 0.55},
+        {"x": 0.95, "y": 0.55},
+        {"x": 0.95, "y": 0.98},
+        {"x": 0.60, "y": 0.98}
+      ]
+    }
+  ],
+  "lines": []
+}
